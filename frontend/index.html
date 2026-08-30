@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PayWallet</title>
+<style>
+  :root {
+    --bg: #0f172a; --panel: #1e293b; --border: #334155; --text: #e2e8f0;
+    --muted: #94a3b8; --accent: #22c55e; --danger: #f87171; --input-bg: #0f172a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); margin: 0; min-height: 100vh;
+  }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 32px 20px; }
+  h1 { font-size: 1.5rem; margin-bottom: 4px; }
+  .sub { color: var(--muted); margin-bottom: 24px; font-size: 0.9rem; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 20px; margin-bottom: 20px;
+  }
+  .card h2 { margin-top: 0; font-size: 1.05rem; }
+  label { display: block; font-size: 0.85rem; color: var(--muted); margin: 10px 0 4px; }
+  input {
+    width: 100%; padding: 9px 10px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--input-bg); color: var(--text); font-size: 0.95rem;
+  }
+  button {
+    margin-top: 14px; padding: 9px 16px; border-radius: 6px; border: none;
+    background: var(--accent); color: #06210f; font-weight: 600; cursor: pointer; font-size: 0.9rem;
+  }
+  button.secondary { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  button:disabled { opacity: 0.6; cursor: not-allowed; }
+  .balance { font-size: 2.2rem; font-weight: 700; }
+  .msg { margin-top: 10px; font-size: 0.85rem; }
+  .msg.ok { color: var(--accent); }
+  .msg.err { color: var(--danger); }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 0.85rem; }
+  th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 500; }
+  .credit { color: var(--accent); }
+  .debit { color: var(--danger); }
+  .hidden { display: none; }
+  .row { display: flex; justify-content: space-between; align-items: center; }
+  a.link { color: var(--muted); font-size: 0.85rem; cursor: pointer; text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="row">
+    <div>
+      <h1>PayWallet</h1>
+      <div class="sub">Double-entry bookkeeping demo wallet</div>
+    </div>
+    <a class="link hidden" id="logoutLink" onclick="logout()">Log out</a>
+  </div>
+
+  <div id="authView">
+    <div class="card">
+      <h2 id="authTitle">Log in</h2>
+      <label>Email</label>
+      <input id="authEmail" type="email" placeholder="you@example.com" />
+      <label id="nameLabel" class="hidden">Full name</label>
+      <input id="authName" type="text" class="hidden" placeholder="Jane Doe" />
+      <label>Password</label>
+      <input id="authPassword" type="password" placeholder="********" />
+      <button id="authSubmit" onclick="submitAuth()">Log in</button>
+      <button class="secondary" onclick="toggleAuthMode()" id="toggleModeBtn">Need an account? Register</button>
+      <div id="authMsg" class="msg"></div>
+    </div>
+  </div>
+
+  <div id="appView" class="hidden">
+    <div class="card">
+      <h2>Balance</h2>
+      <div class="balance" id="balanceText">$0.00</div>
+      <div class="sub" id="accountInfo"></div>
+    </div>
+
+    <div class="card">
+      <h2>Send money</h2>
+      <label>Recipient email</label>
+      <input id="toEmail" type="email" placeholder="friend@example.com" />
+      <label>Amount (USD)</label>
+      <input id="amount" type="number" step="0.01" min="0.01" placeholder="10.00" />
+      <button onclick="sendTransfer()">Send</button>
+      <div id="transferMsg" class="msg"></div>
+    </div>
+
+    <div class="card">
+      <h2>Transaction history</h2>
+      <table id="historyTable">
+        <thead><tr><th>Date</th><th>Type</th><th>Amount</th><th>Transfer</th></tr></thead>
+        <tbody id="historyBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const API = "";
+let token = localStorage.getItem("paywallet_token") || null;
+let authMode = "login";
+
+function toggleAuthMode() {
+  authMode = authMode === "login" ? "register" : "login";
+  document.getElementById("authTitle").textContent = authMode === "login" ? "Log in" : "Register";
+  document.getElementById("authSubmit").textContent = authMode === "login" ? "Log in" : "Register";
+  document.getElementById("toggleModeBtn").textContent = authMode === "login"
+    ? "Need an account? Register" : "Already have an account? Log in";
+  document.getElementById("authName").classList.toggle("hidden");
+  document.getElementById("nameLabel").classList.toggle("hidden");
+  document.getElementById("authMsg").textContent = "";
+}
+
+function fmt(cents) {
+  return "$" + (cents / 100).toFixed(2);
+}
+
+async function submitAuth() {
+  const email = document.getElementById("authEmail").value.trim();
+  const password = document.getElementById("authPassword").value;
+  const msgEl = document.getElementById("authMsg");
+  msgEl.textContent = "";
+  msgEl.className = "msg";
+  try {
+    if (authMode === "register") {
+      const full_name = document.getElementById("authName").value.trim();
+      const res = await fetch(`${API}/auth/register`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password, full_name }),
+      });
+      if (!res.ok) throw new Error((await res.json()).detail || "registration failed");
+      msgEl.textContent = "Registered! Logging in...";
+      msgEl.className = "msg ok";
+    }
+    const form = new URLSearchParams();
+    form.set("username", email);
+    form.set("password", password);
+    const loginRes = await fetch(`${API}/auth/login`, { method: "POST", body: form });
+    if (!loginRes.ok) throw new Error((await loginRes.json()).detail || "login failed");
+    const data = await loginRes.json();
+    token = data.access_token;
+    localStorage.setItem("paywallet_token", token);
+    await loadApp();
+  } catch (e) {
+    msgEl.textContent = e.message;
+    msgEl.className = "msg err";
+  }
+}
+
+function logout() {
+  token = null;
+  localStorage.removeItem("paywallet_token");
+  document.getElementById("appView").classList.add("hidden");
+  document.getElementById("authView").classList.remove("hidden");
+  document.getElementById("logoutLink").classList.add("hidden");
+}
+
+async function authedFetch(path, opts = {}) {
+  opts.headers = Object.assign({}, opts.headers, { Authorization: `Bearer ${token}` });
+  const res = await fetch(`${API}${path}`, opts);
+  if (res.status === 401) { logout(); throw new Error("session expired"); }
+  return res;
+}
+
+async function loadApp() {
+  document.getElementById("authView").classList.add("hidden");
+  document.getElementById("appView").classList.remove("hidden");
+  document.getElementById("logoutLink").classList.remove("hidden");
+  await refreshBalance();
+  await refreshHistory();
+}
+
+async function refreshBalance() {
+  const res = await authedFetch("/wallet/me");
+  const data = await res.json();
+  document.getElementById("balanceText").textContent = fmt(data.balance_cents);
+  document.getElementById("accountInfo").textContent = `${data.full_name} · ${data.email} · account #${data.id}`;
+}
+
+async function refreshHistory() {
+  const res = await authedFetch("/wallet/me/transactions");
+  const entries = await res.json();
+  const body = document.getElementById("historyBody");
+  body.innerHTML = "";
+  for (const e of entries) {
+    const tr = document.createElement("tr");
+    const isCredit = e.amount_cents > 0;
+    tr.innerHTML = `<td>${new Date(e.created_at).toLocaleString()}</td>
+      <td class="${isCredit ? 'credit' : 'debit'}">${isCredit ? "credit" : "debit"}</td>
+      <td class="${isCredit ? 'credit' : 'debit'}">${isCredit ? "+" : ""}${fmt(e.amount_cents)}</td>
+      <td>#${e.transfer_id}</td>`;
+    body.appendChild(tr);
+  }
+}
+
+async function sendTransfer() {
+  const to_email = document.getElementById("toEmail").value.trim();
+  const amountUsd = parseFloat(document.getElementById("amount").value);
+  const msgEl = document.getElementById("transferMsg");
+  msgEl.textContent = "";
+  msgEl.className = "msg";
+  if (!to_email || !amountUsd || amountUsd <= 0) {
+    msgEl.textContent = "Enter a recipient and a positive amount.";
+    msgEl.className = "msg err";
+    return;
+  }
+  const idempotency_key = `web-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  try {
+    const res = await authedFetch("/wallet/transfer", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ to_email, amount_cents: Math.round(amountUsd * 100), idempotency_key }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "transfer failed");
+    msgEl.textContent = `Sent ${fmt(data.amount_cents)} to ${to_email}.`;
+    msgEl.className = "msg ok";
+    document.getElementById("toEmail").value = "";
+    document.getElementById("amount").value = "";
+    await refreshBalance();
+    await refreshHistory();
+  } catch (e) {
+    msgEl.textContent = e.message;
+    msgEl.className = "msg err";
+  }
+}
+
+if (token) { loadApp().catch(() => logout()); }
+</script>
+</body>
+</html>
